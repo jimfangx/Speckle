@@ -39,6 +39,10 @@ input_type=ref
 # llvm_s instances), so set this to the hart count of the target machine.
 num_threads=4
 
+# Maximum number of simultaneous host compiler jobs used by SPEC's makefiles.
+# An explicit SPEC_BUILD_NCPUS environment value is useful on shared hosts.
+build_ncpus="${SPEC_BUILD_NCPUS:-$(nproc)}"
+
 function usage
 {
     echo "usage: gen_binaries.sh [--compile | --genCommands] [-H | -h | --help] [--suite [intspeed | intrate | fpspeed | fprate] | --input [train | test | ref] | --threads <int>]"
@@ -86,6 +90,7 @@ echo "  Config : " ${CONFIG}
 echo "  Suite  : " ${suite_type}
 echo "  Input  : " ${input_type}
 echo "  Threads: " ${num_threads}
+echo "  Build jobs: " ${build_ncpus}
 echo "  compile: " $compileFlag
 echo "  genCmd : " $genCommandsFlag
 echo ""
@@ -133,7 +138,8 @@ function generate_inputs
       # vpr: netlist/placement inputs are shipped xz-compressed
       if [[ $b == *.vpr_r || $b == *.vpr_s ]]; then
          for x in *.xz; do
-            [ -f "${x%.xz}" ] || { echo "  specxz -d ${x}"; $SPEC_DIR/bin/specxz -dk "$x"; }
+            [ -f "$x" ] || continue
+            [ -f "${x%.xz}" ] || { echo "  specxz -d ${x}"; "$SPEC_DIR/bin/specxz" -dk "$x"; }
          done
       fi
       # control.decode (flac) / control.prep (graph500): each line is a set of
@@ -170,10 +176,10 @@ if [ "$compileFlag" = true ]; then
    cp $build_dir/../${CONFIGFILE} $SPEC_DIR/config
    cp $build_dir/../${H_CONFIGFILE} $SPEC_DIR/config
    echo "Compiling target SPEC with config: ${CONFIGFILE}"
-   cd $SPEC_DIR; . ./shrc; time runcpu --verbose 10 --config ${CONFIG} --size ${input_type} \
+   cd $SPEC_DIR; . ./shrc; time runcpu --verbose 10 --config ${CONFIG} --size ${input_type} --define build_ncpus=${build_ncpus} \
       --action build ${suite_type} > ${build_dir}/${CONFIG}-${suite_type}-build.log
    echo "Compiling host SPEC and generating inputs with config: ${H_CONFIGFILE}"
-   cd $SPEC_DIR; . ./shrc; time runcpu --verbose 10 --config ${H_CONFIG} --size ${input_type} \
+   cd $SPEC_DIR; . ./shrc; time runcpu --verbose 10 --config ${H_CONFIG} --size ${input_type} --define build_ncpus=${build_ncpus} \
       --action runsetup ${suite_type} > ${build_dir}/${H_CONFIG}-${suite_type}-build.log
 
    for b in ${benchmarks[@]}; do
