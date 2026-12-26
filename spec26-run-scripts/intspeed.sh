@@ -53,7 +53,9 @@ done
 
 work_dir=$PWD
 export OMP_NUM_THREADS=$num_threads
-mkdir -p ~/output
+output_dir=${SPEC_OUTPUT_DIR:-$HOME/output}
+mkdir -p "$output_dir" || exit 1
+. "$work_dir/collect-results.sh" || exit 1
 
 if [ -z "$workload_num" ]; then
     runscript="run.sh"
@@ -69,7 +71,7 @@ if [ -z "$DISABLE_COUNTERS" -a "$counters" -ne 0 ]; then
 fi
 
 # Actually start the workload
-cd $work_dir/${bmark_name}
+cd "$work_dir/${bmark_name}" || exit 1
 
 if [ -z "$workload_num" ]; then
     full_name=${bmark_name}
@@ -77,12 +79,26 @@ else
     full_name=${bmark_name}_${workload_num}
 fi
 
+state_dir=$(mktemp -d /tmp/spec-capture.XXXXXX) || exit 1
+spec_capture_begin "$PWD" "$state_dir" || exit 1
+
 # busybox has a bug in time where escape characters (e.g. \n) are not
 # interpreted correctly, we have to put the CSV header in manually
-echo "name,RealTime,UserTime,KernelTime" >> ~/output/${full_name}.csv
-/usr/bin/time -a -o ~/output/${full_name}.csv -f "${full_name},%e,%U,%S" \
-    ./${runscript} > ~/output/${full_name}.out 2> ~/output/${full_name}.err
+echo "name,RealTime,UserTime,KernelTime" > "$output_dir/${full_name}.csv"
+/usr/bin/time -a -o "$output_dir/${full_name}.csv" -f "${full_name},%e,%U,%S" \
+    "./${runscript}" > "$output_dir/${full_name}.out" 2> "$output_dir/${full_name}.err"
+benchmark_status=$?
+printf '%s\n' "$benchmark_status" > "$output_dir/${full_name}.exitcode"
 
 if [ -z "$DISABLE_COUNTERS" -a "$counters" -ne 0 ]; then
     stop_counters
 fi
+
+# Keep collection outside the timed benchmark interval, including failed runs.
+spec_capture_collect "$PWD" "$state_dir" "$output_dir/${full_name}.files"
+collection_status=$?
+printf '%s\n' "$collection_status" > "$output_dir/${full_name}.collection-status"
+if [ "$benchmark_status" -ne 0 ]; then
+    exit "$benchmark_status"
+fi
+exit "$collection_status"
